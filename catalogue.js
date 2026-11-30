@@ -1,6 +1,5 @@
 import { card, number, pageSize, productLabel } from './cards.mjs';
 
-const catalogData = /* built catalog */ [];
 const grid = document.querySelector('#grid');
 const search = document.querySelector('.search');
 const query = new URLSearchParams(location.search).get('q') || '';
@@ -20,6 +19,8 @@ if (grid) {
     .replace(/(?<=\d)[ \u00a0\u202f](?=\d{3}\b)/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ');
   let filtered = [];
   let currentPage = 1;
+  let dataRequest;
+  let refreshSequence = 0;
 
   function render() {
     const start = (currentPage - 1) * pageSize;
@@ -32,9 +33,19 @@ if (grid) {
       <span>Page ${currentPage} sur ${total}</span><button type="button" data-page="${currentPage + 1}" ${currentPage >= total ? 'disabled' : ''}>Suivante →</button>`;
   }
 
-  function refresh() {
+  async function refresh() {
+    const sequence = ++refreshSequence;
     error.hidden = true;
     try {
+      dataRequest ??= fetch(/* catalog URL */ '/catalogue-products.json').then(response => {
+        if (!response.ok) throw new Error(`Catalogue data returned HTTP ${response.status}`);
+        return response.json();
+      }).catch(cause => {
+        dataRequest = undefined;
+        throw cause;
+      });
+      const catalogData = await dataRequest;
+      if (sequence !== refreshSequence) return;
       const selected = new FormData(form);
       const color = selected.get('color');
       const type = selected.get('type');
@@ -54,6 +65,7 @@ if (grid) {
       currentPage = 1;
       render();
     } catch (cause) {
+      if (sequence !== refreshSequence) return;
       console.error('Catalogue search failed', cause);
       error.hidden = false;
     }

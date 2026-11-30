@@ -28,17 +28,39 @@ assert(htmlFiles.length > 0, 'No HTML pages were generated');
 const pages = [];
 let productSchemaCount = 0;
 let quoteOnlyProductCount = 0;
+let custom404 = false;
 for (const file of htmlFiles) {
   const html = await readFile(file, 'utf8');
   const relativePath = relative(outputPath, file).split(sep).join('/');
   const path = relativePath === 'index.html' ? '/' : '/' + relativePath.replace(/index\.html$/, '');
   const canonical = html.match(/<link rel="canonical" href="([^"]+)">/)?.[1];
   const robots = html.match(/<meta name="robots" content="([^"]+)">/)?.[1];
+  if (relativePath === '404.html') {
+    assert(robots?.includes('noindex') && !canonical && html.includes('<h1>Page introuvable</h1>'),
+      'The custom 404 must explain the error and stay out of the index');
+    custom404 = true;
+    continue;
+  }
   assert(canonical, `Missing canonical URL in ${relativePath}`);
   assert(robots, `Missing robots meta tag in ${relativePath}`);
+  if (!robots.includes('noindex')) {
+    assert(html.includes(`<meta property="og:url" content="${canonical}">`)
+      && html.includes('<meta property="og:type" content="website">')
+      && /<meta property="og:image" content="https:\/\/[^"]+">/.test(html),
+    `Missing or invalid Open Graph metadata in ${relativePath}`);
+  }
 
   const jsonLdBlocks = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)]
     .map(match => JSON.parse(match[1]));
+  if (path === '/') {
+    const graph = jsonLdBlocks[0]?.['@graph'];
+    const organization = graph?.find(item => item['@type'] === 'Organization');
+    const website = graph?.find(item => item['@type'] === 'WebSite');
+    assert(organization?.url === canonical && website?.url === canonical
+      && website.publisher?.['@id'] === organization['@id'], 'Homepage is missing Organization or WebSite schema');
+    const localAssets = [...html.matchAll(/(?:href|src|content)="(?:https:\/\/[^"/]+)?(\/(?:assets\/[^"]+|img\/catalogue-social\.jpg|favicon\.(?:ico|png)))"/g)];
+    await Promise.all(localAssets.map(match => readFile(new URL(match[1].slice(1), output))));
+  }
   if (path.startsWith('/produits/')) {
     assert(jsonLdBlocks.length === 1, `Expected one JSON-LD block in ${relativePath}`);
     const graph = jsonLdBlocks[0]['@graph'];
@@ -69,6 +91,7 @@ for (const file of htmlFiles) {
   }
   pages.push({ path, canonical, robots });
 }
+assert(custom404, 'The custom 404 page was not generated');
 
 const canonicalOrigins = new Set(pages.map(page => new URL(page.canonical).origin));
 assert(canonicalOrigins.size === 1, 'Generated pages use more than one canonical origin');

@@ -66,6 +66,10 @@ input[type=checkbox] { accent-color: var(--terra); }
 .toolbar p, .toolbar label { color: var(--muted); font-size: .83rem; }
 select { border: 1px solid var(--line); background: var(--paper); color: var(--ink); padding: .45rem; }
 .demo { font-size: .8rem; color: var(--muted); margin: 14px 0; }
+.buying-guide { padding-block: 1.25rem; border-block: 1px solid var(--line); margin-bottom: 3rem; }
+.buying-guide h3 { margin: 1.25rem 0 .4rem; color: var(--olive); }
+.buying-guide p, .buying-guide ul { max-width: 72ch; margin-bottom: .8rem; }
+.buying-guide a { text-decoration: underline; text-underline-offset: .2em; }
 .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
 .card { background: #fffdf8; border: 1px solid var(--line); min-width: 0; }
 .photo-link { position: relative; display: block; }

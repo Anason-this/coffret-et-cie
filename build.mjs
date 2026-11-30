@@ -1,4 +1,5 @@
-import { mkdir, writeFile, copyFile, readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, writeFile, copyFile, readFile, readdir } from 'node:fs/promises';
 import { card, colorName, escape, familyNames, familyPath, number, pageSize, picture, productHeading, productLabel, productPath, stock, swatches, unitPriceLabel } from './cards.mjs';
 import { markedUpIdeloPrices, maximumQuantity, minimumQuantity } from './quote-pricing.mjs';
 import { catalogSearchTerms, catalogTypeName, describeProduct } from './product-seo.mjs';
@@ -12,6 +13,16 @@ if (originUrl.protocol !== 'https:' || originUrl.username || originUrl.password
   throw new Error('CATALOG_ORIGIN must be an HTTPS origin without a path, query, credentials, or fragment');
 }
 const origin = originUrl.origin;
+const assetFolder = new URL('assets/', output);
+await mkdir(assetFolder, { recursive: true });
+
+async function writeAsset(name, extension, data) {
+  const hash = createHash('sha256').update(data).digest('hex').slice(0, 12);
+  const filename = `${name}.${hash}.${extension}`;
+  await writeFile(new URL(filename, assetFolder), data);
+  return `/assets/${filename}`;
+}
+
 const snapshot = JSON.parse(await readFile(new URL('idelo-products.json', root), 'utf8'));
 const products = snapshot.products;
 const quoteConfig = JSON.parse(await readFile(new URL('quote-config.json', root), 'utf8'));
@@ -25,6 +36,8 @@ for (const p of products) {
 }
 const priceSnapshot = JSON.parse(await readFile(new URL('idelo-prices.json', root), 'utf8'));
 const quotePrices = markedUpIdeloPrices(priceSnapshot, products);
+const thumbFolder = new URL('img/catalogue-thumbs/', root);
+const thumbFiles = new Set(await readdir(thumbFolder));
 const seoById = new Map();
 for (const product of products) {
   const seo = describeProduct(product);
@@ -32,6 +45,11 @@ for (const product of products) {
   product.catalogHeading = seo.catalogHeading;
   product.searchTerms = catalogSearchTerms(product.type);
   product.unitPriceMinor = quotePrices.get(product.sku);
+  const thumbnails = [256, 512].map(width => `${product.id}-${width}`);
+  if (thumbnails.every(name => thumbFiles.has(`${name}.webp`))) {
+    product.thumbnails = await Promise.all(thumbnails.map(async name =>
+      writeAsset(name, 'webp', await readFile(new URL(`${name}.webp`, thumbFolder)))));
+  }
 }
 const quoteIndexJson = JSON.stringify(Object.fromEntries(products.map(p => [
   p.id, { name: productLabel(p), unitPriceMinor: p.unitPriceMinor },
@@ -70,10 +88,29 @@ const stockNote = 'Stock indicatif tiré du catalogue Idelo consulté le ' + dat
 const pagePath = (family, page) => (family ? familyPath(family) : '/') + (page === 1 ? '' : 'page/' + page + '/');
 const phone = quoteConfig.whatsapp ? '+' + quoteConfig.whatsapp.replace(/^\+/, '') : '';
 const phoneLabel = phone.replace(/^(\+212)(\d{3})(\d{3})(\d{3})$/, '$1 $2 $3 $4');
-const emailHref = 'mailto:' + quoteConfig.email;
+const emailLabel = escape(quoteConfig.email).replace('@', '&#64;');
+const emailHref = 'mailto:' + emailLabel;
 const whatsappHref = 'https://wa.me/' + phone.slice(1);
 const pdfFileName = 'Goodisly-Novagift-2027-Catalogue-General.pdf';
 const pdfHref = '/catalogues/' + pdfFileName;
+
+const [baseCss, quoteCss, headerCss, quoteSource, cardSource, catalogueSource] = await Promise.all(
+  ['style.css', 'devis.css', 'header-contact.css', 'devis.js', 'cards.mjs', 'catalogue.js']
+    .map(filename => readFile(new URL(filename, root), 'utf8')));
+const quoteScript = quoteSource.replace('/* minimum */ 50', String(minimumQuantity))
+  .replace('/* maximum */ 1000000', String(maximumQuantity));
+const browseData = JSON.stringify(products.map(({ sku, ...product }) => product));
+const [siteStyles, quoteScriptPath, cardModulePath, catalogueDataPath] = await Promise.all([
+  writeAsset('storefront', 'css', [baseCss, quoteCss, headerCss].join('\n')),
+  writeAsset('devis', 'js', quoteScript),
+  writeAsset('cards', 'js', cardSource),
+  writeAsset('catalogue', 'json', browseData),
+]);
+const browserCatalog = catalogueSource.replace('./cards.mjs', cardModulePath)
+  .replace("/* catalog URL */ '/catalogue-products.json'", JSON.stringify(catalogueDataPath));
+const catalogueScriptPath = await writeAsset('catalogue', 'js', browserCatalog);
+const socialImage = new URL('/img/catalogue-social.jpg', origin).href;
+const socialAlt = 'Coffret & Cie — objets publicitaires au Maroc';
 
 const icons = {
   phone: '<path d="M7 3H4a1 1 0 0 0-1 1c0 9.4 7.6 17 17 17a1 1 0 0 0 1-1v-3l-5-2-1.8 2a14 14 0 0 1-7.2-7.2L9 8l-2-5Z"/>',
@@ -83,15 +120,15 @@ const icons = {
 const icon = name => '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + icons[name] + '</svg>';
 const headerContacts = [
   phone ? `<a href="tel:${escape(phone)}">${icon('phone')}<span>${escape(phoneLabel)}</span></a>` : '',
-  quoteConfig.email ? `<a href="${escape(emailHref)}">${icon('mail')}<span>${escape(quoteConfig.email)}</span></a>` : '',
+  quoteConfig.email ? `<a href="${emailHref}">${icon('mail')}<span>${emailLabel}</span></a>` : '',
 ].join('');
 const floatingContacts = [
-  phone ? `<a class="contact-shortcut contact-whatsapp" href="${escape(whatsappHref)}" target="_blank" rel="noopener noreferrer" aria-label="Nous contacter sur WhatsApp" title="WhatsApp"><img src="/img/whatsapp-official.svg" width="27" height="27" alt=""></a>` : '',
-  quoteConfig.email ? `<a class="contact-shortcut contact-mail" href="${escape(emailHref)}" aria-label="Nous écrire par e-mail" title="E-mail">${icon('mail')}</a>` : '',
+  phone ? `<a class="contact-shortcut contact-whatsapp" href="${escape(whatsappHref)}" target="_blank" rel="noopener noreferrer" aria-label="Nous contacter sur WhatsApp" title="WhatsApp"><img src="/img/whatsapp-official.svg" width="27" height="27" alt="WhatsApp"></a>` : '',
+  quoteConfig.email ? `<a class="contact-shortcut contact-mail" href="${emailHref}" aria-label="Nous écrire par e-mail" title="E-mail">${icon('mail')}</a>` : '',
 ].join('');
 const footerContacts = [
   phone ? `<a href="tel:${escape(phone)}">${escape(phoneLabel)}</a>` : '',
-  quoteConfig.email ? `<a href="${escape(emailHref)}">${escape(quoteConfig.email)}</a>` : '',
+  quoteConfig.email ? `<a href="${emailHref}">${emailLabel}</a>` : '',
   phone ? `<a href="${escape(whatsappHref)}" target="_blank" rel="noopener noreferrer">Écrire sur WhatsApp ↗</a>` : '',
 ].join('');
 const siteFooter = `<footer class="site-footer"><div class="wrap footer">
@@ -102,17 +139,20 @@ const siteFooter = `<footer class="site-footer"><div class="wrap footer">
     ${footerContacts ? `<section class="footer-links" id="contact" aria-labelledby="footer-contact"><h2 id="footer-contact">Nous contacter</h2>${footerContacts}</section>` : ''}
   </div></footer>`;
 
-function layout({ title, description, path, body, catalogScript = false, structuredData, indexable = true }) {
+function layout({ title, description, path, body, catalogScript = false, structuredData, socialPhoto, indexable = true }) {
+  const canonical = path ? escape(new URL(path, origin).href) : '';
   return `<!doctype html><html lang="fr-MA"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>${escape(title)} | Coffret &amp; Cie</title><meta name="description" content="${escape(description)}">
-  <link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any">
-  <meta name="robots" content="${indexable ? 'index, follow, max-image-preview:large' : 'noindex, follow'}"><link rel="canonical" href="${escape(new URL(path, origin).href)}">
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 96x96"><link rel="icon" href="/favicon.png" type="image/png" sizes="192x192">
+  <meta name="robots" content="${indexable ? 'index, follow, max-image-preview:large' : 'noindex, follow'}">${canonical ? `<link rel="canonical" href="${canonical}">` : ''}${indexable ? `
   <meta property="og:title" content="${escape(title)} | Coffret &amp; Cie"><meta property="og:description" content="${escape(description)}">
-  <link rel="stylesheet" href="/catalogue-full-v3.css?v=${path === '/' ? 'compact-intro' : 'footer'}"><link rel="stylesheet" href="/devis-v2.css"><link rel="stylesheet" href="/header-contact-v2.css"><script src="/devis-prices.js?v=product-names" defer></script>
-  ${catalogScript ? '<script src="/catalogue-browse.js?v=product-names" type="module"></script>' : ''}
-  ${structuredData ? `<script type="application/ld+json">${JSON.stringify(structuredData).replace(/</g, '\\u003c')}</script>` : ''}</head>
+  <meta property="og:type" content="website"><meta property="og:url" content="${canonical}">
+  <meta property="og:site_name" content="Coffret &amp; Cie"><meta property="og:locale" content="fr_MA">
+  <meta property="og:image" content="${escape(socialPhoto ?? socialImage)}"><meta property="og:image:alt" content="${escape(socialPhoto ? title : socialAlt)}">${socialPhoto ? '' : '<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">'}` : ''}
+  <link rel="stylesheet" href="${siteStyles}"><script src="${quoteScriptPath}" defer></script>${catalogScript ? `\n  <script src="${catalogueScriptPath}" type="module"></script>` : ''}${structuredData ? `
+  <script type="application/ld+json">${JSON.stringify(structuredData).replace(/</g, '\\u003c')}</script>` : ''}</head>
   <body><a class="skip" href="#contenu">Aller au contenu</a>
-  <header><div class="mast wrap"><a class="brand" href="/"><img class="mark" src="/favicon.svg" width="44" height="44" alt=""><span>Coffret <i>&amp;</i> Cie<small>CADEAUX D’ENTREPRISE</small></span></a>
+  <header><div class="mast wrap"><a class="brand" href="/"><img class="mark" src="/favicon.svg" width="44" height="44" alt="Coffret &amp; Cie" aria-hidden="true"><span>Coffret <i>&amp;</i> Cie<small>CADEAUX D’ENTREPRISE</small></span></a>
   <form class="search" action="/" role="search"><input name="q" type="search" aria-label="Rechercher dans le catalogue" placeholder="Rechercher un produit"><button>Rechercher</button></form>
   <div class="mast-actions">
     ${headerContacts ? `<div class="header-contacts" aria-label="Coordonnées">${headerContacts}</div>` : ''}
@@ -153,35 +193,67 @@ function catalogFilters(items) {
   };
 }
 
+const homeSchema = {
+  '@context': 'https://schema.org',
+  '@graph': [
+    {
+      '@type': 'Organization', '@id': `${origin}/#organization`, name: 'Coffret & Cie',
+      url: `${origin}/`, logo: `${origin}/favicon.png`, ...(phone ? { telephone: phone } : {}),
+    },
+    {
+      '@type': 'WebSite', '@id': `${origin}/#website`, name: 'Coffret & Cie', url: `${origin}/`,
+      inLanguage: 'fr-MA', publisher: { '@id': `${origin}/#organization` },
+    },
+  ],
+};
+
+const minimumOrder = `Le minimum est de ${minimumQuantity} pièces par produit.`;
+const deliveryDetails = 'Indiquez la ville et la date souhaitée dans votre demande. Le coût et le délai de livraison sont à confirmer dans le devis.';
+const buyingGuide = `<section class="wrap buying-guide" id="guide-achat" aria-labelledby="guide-title">
+  <h2 id="guide-title">Guide d’achat des objets publicitaires</h2>
+  <p>Coffret &amp; Cie est un catalogue de cadeaux d’entreprise et d’objets publicitaires personnalisables au Maroc. Les demandes de devis sont adressées à Novagift.</p>
+  <h3>Que choisir entre stylo, gourde et mug ?</h3>
+  <ul>
+    <li><a href="/collections/ecriture/">Stylos publicitaires</a> pour les salons et les distributions en volume. Comparez la matière, le mécanisme et les coloris.</li>
+    <li><a href="/?q=gourde">Gourdes</a> pour les équipes, les déplacements et les événements. Comparez la capacité, la matière et le type de bouchon.</li>
+    <li><a href="/?q=mug">Mugs</a> pour le bureau et les kits d’accueil. Comparez la capacité, la matière et la présence d’un couvercle.</li>
+  </ul>
+  <h3>Quelle est la quantité minimale ?</h3><p>${minimumOrder} Les prix affichés sont TTC, hors marquage et livraison.</p>
+  <h3>Comment ajouter votre logo ?</h3><p>Ajoutez les produits au devis, puis précisez les quantités, les coloris et le marquage souhaité. Vous pouvez joindre votre logo à la demande envoyée par e-mail ou WhatsApp.</p>
+  <h3>Comment prévoir la livraison ?</h3><p>${deliveryDetails}</p>
+  <p><a href="/aide/">Toutes les questions sur le devis</a></p>
+</section>`;
+
 function catalog(items, family, page, filters) {
   const path = pagePath(family, page);
   const isHome = path === '/';
   const title = family ? featuredCollections[family]?.title ?? familyNames[family] : 'Objets publicitaires au Maroc';
   const description = family ? featuredCollections[family]?.description
       ?? 'Parcourez la collection ' + title.toLowerCase() + ' et comparez les modèles et coloris.'
-    : 'Explorez les coffrets cadeaux et objets publicitaires personnalisables de Coffret & Cie. Comparez les modèles et les coloris.';
+    : 'Comparez des objets publicitaires au Maroc, dont des stylos, gourdes, mugs et coffrets à personnaliser avec votre logo. Préparez votre devis en ligne.';
   const total = Math.ceil(items.length / pageSize);
   const pageLinks = (page === 1 && total > 2) ? Array.from({ length: total - 1 }, (_, i) => {
     const target = i + 2;
     return `<a href="${pagePath(family, target)}" aria-label="Page ${target}">${target}</a>`;
   }).join('') : '';
-  return layout({ title: title + (page > 1 ? ' · Page ' + page : ''), description, path, catalogScript: true, body: `
+  return layout({ title: title + (page > 1 ? ' · Page ' + page : ''), description, path,
+    catalogScript: true, structuredData: isHome ? homeSchema : undefined, body: `
     <section class="intro${isHome ? ' intro--home' : ''}"><div class="wrap"><p class="eyebrow">CADEAUX D’ENTREPRISE · MAROC</p><h1>${escape(title)}</h1><p>${escape(description)}</p>
-      ${isHome ? `<div class="intro-actions"><nav class="featured-collections" aria-label="Collections principales">${collectionLinks(Object.keys(featuredCollections))}</nav><a class="button catalogue-callout" href="/catalogue-pdf/">${icon('quote')} Voir le catalogue PDF</a></div>` : ''}
+      ${isHome ? `<div class="intro-actions"><nav class="featured-collections" aria-label="Collections principales">${collectionLinks(Object.keys(featuredCollections))}<a href="#guide-achat">Guide d’achat</a></nav><a class="button catalogue-callout" href="/catalogue-pdf/">${icon('quote')} Voir le catalogue PDF</a></div>` : ''}
     </div></section>
     <div class="wrap catalog"><aside aria-label="Filtres"><h2>Affiner</h2><nav class="family-links" aria-label="Familles de produits"><a href="/">Tous les produits</a>${collectionLinks(familyOrder, path)}</nav>
     <form id="filters">
     <div class="filter-field"><label for="filter-type">Type de produit</label><select id="filter-type" name="type"><option value="">Tous les types</option>${filters.types}</select></div>
     <div class="filter-field"><label for="filter-variant">Coloris ou motif</label><select id="filter-variant" name="color"><option value="">Toutes les variantes</option>${filters.variants}</select></div>
     <fieldset><legend>Disponibilité</legend><label><input type="checkbox" name="available"> Stock total positif</label></fieldset><button type="reset" class="quiet">Réinitialiser</button></form></aside>
-    <section class="results" aria-labelledby="result-title" data-catalog="${family ?? ''}"><div class="toolbar"><div><h2 id="result-title" tabindex="-1">${family ? 'Les produits' : 'Tous les produits'}</h2><p id="results-count" aria-live="polite">${number(items.length)} produits</p></div>
+    <section class="results" aria-labelledby="result-title" data-catalog="${family ?? ''}"><div class="toolbar"><div><h2 id="result-title" tabindex="-1">${family ? 'Les produits' : 'Catalogue des objets publicitaires'}</h2><p id="results-count" aria-live="polite">${number(items.length)} produits</p></div>
     <label for="sort">Trier par <select id="sort"><option value="default">Sélection</option><option value="stock">Stock décroissant</option><option value="name">Nom A–Z</option></select></label></div>
     ${filters.shortcuts}
     <p class="demo">Prix unitaires TTC, hors marquage et livraison. Minimum ${minimumQuantity} pièces par produit. ${stockNote}</p><div class="grid" id="grid">${items.slice((page - 1) * pageSize, page * pageSize).map(card).join('')}</div>
     <p id="empty" hidden>Aucun produit ne correspond à ces critères.</p><p id="load-error" role="status" hidden>La recherche est momentanément indisponible. Réessayez dans un instant.</p>
     <nav class="pagination" aria-label="Pages du catalogue" id="pagination">${page > 1 ? `<a href="${pagePath(family, page - 1)}">← Précédente</a>` : ''}<span>Page ${page} sur ${total}</span>${page < total ? `<a href="${pagePath(family, page + 1)}">Suivante →</a>` : ''}</nav>
     ${pageLinks ? `<details class="page-jump"><summary>Aller à une page du catalogue</summary><nav aria-label="Accès direct aux pages">${pageLinks}</nav></details>` : ''}
-    </section></div>` });
+    </section></div>${isHome ? buyingGuide : ''}` });
 }
 
 const indexablePaths = new Set();
@@ -193,7 +265,9 @@ async function save(path, content, { indexable = true } = {}) {
 }
 
 await mkdir(output, { recursive: true });
-await copyFile(new URL('img/favicon.svg', root), new URL('favicon.svg', output));
+for (const filename of ['favicon.svg', 'favicon.ico', 'favicon.png']) {
+  await copyFile(new URL('img/' + filename, root), new URL(filename, output));
+}
 const groups = [null, ...Object.keys(familyNames)];
 for (const family of groups) {
   const items = family ? products.filter(p => p.family === family) : products;
@@ -232,7 +306,7 @@ for (const p of products) {
       ...(productStructuredData ? [productStructuredData] : []),
     ],
   };
-  await save(path, layout({ title: label, description: seo.meta, path, structuredData, body: `
+  await save(path, layout({ title: label, description: seo.meta, path, structuredData, socialPhoto: p.photo, body: `
     <div class="wrap detail-wrap"><nav aria-label="Fil d’Ariane" class="crumb"><a href="/">Catalogue</a> / <a href="${familyPath(p.family)}">${escape(breadcrumbs[1][0])}</a> / <span aria-current="page">${escape(label)}</span></nav>
     <article class="detail"><div>${picture(p, false)}</div><div class="detail-copy"><h1 class="product-heading">${productHeading(p)}</h1>
     <div class="product-price"><p class="quote-price" id="quote-unit-price">${escape(initialLabel)}</p>
@@ -264,7 +338,7 @@ await save('/aide/', layout({
       <p>Ouvrez une fiche produit, choisissez la quantité, puis ajoutez l’article à votre sélection. Dans <a href="/devis/">Mon devis</a>, vous pouvez revoir les articles et les quantités avant de préparer votre demande par e-mail ou WhatsApp.</p>
     </details>
     <details><summary>Quelle est la quantité minimale ?</summary>
-      <p>Le minimum est de ${minimumQuantity} pièces par produit.</p>
+      <p>${minimumOrder}</p>
     </details>
     <details><summary>Que comprend le prix affiché ?</summary>
       <p>Le prix unitaire affiché est TTC, hors marquage et livraison. Les articles dont le prix figure sur devis sont chiffrés à la demande.</p>
@@ -274,6 +348,12 @@ await save('/aide/', layout({
     </details>
     <details><summary>Le stock affiché correspond-il à mon coloris ?</summary>
       <p>Le stock affiché est indicatif et regroupe l’ensemble des variantes d’un produit. La disponibilité du coloris et de la quantité souhaités est à confirmer lors du devis.</p>
+    </details>
+    <details><summary>Comment connaître le coût et le délai de livraison ?</summary>
+      <p>${deliveryDetails}</p>
+    </details>
+    <details><summary>Quand ma demande de devis est-elle envoyée ?</summary>
+      <p>Votre sélection est enregistrée dans votre navigateur. Quand votre demande est prête, ouvrez l’e-mail ou le message WhatsApp, vérifiez-le puis envoyez-le à Novagift.</p>
     </details>
     ${footerContacts ? '<p><a class="button" href="#contact">Nous contacter</a></p>' : ''}
   </section>`
@@ -296,7 +376,7 @@ await save('/catalogue-pdf/', layout({
 
 await save('/devis/', layout({ title: 'Ma demande de devis', description: 'Préparez votre demande de devis Coffret & Cie et récapitulez les produits et quantités de votre sélection.', path: '/devis/', indexable: false, body: `
   <section class="intro"><div class="wrap"><p class="eyebrow">COFFRET &amp; CIE</p><h1>Ma demande de devis</h1><p>Vérifiez les produits et les quantités avant d’envoyer votre demande.</p></div></section>
-  <div class="wrap quote-page" id="quote-page" data-email="${escape(quoteConfig.email)}" data-whatsapp="${escape(quoteConfig.whatsapp.replace(/^\+/, ''))}">
+  <div class="wrap quote-page" id="quote-page" data-email="${emailLabel}" data-whatsapp="${escape(quoteConfig.whatsapp.replace(/^\+/, ''))}">
     <script id="quote-product-index" type="application/json">${quoteIndexJson}</script>
     <noscript><p>Activez JavaScript pour préparer votre sélection.</p></noscript>
     <p id="quote-empty" hidden>Votre sélection est vide. <a href="/">Parcourir le catalogue</a></p>
@@ -315,7 +395,7 @@ await save('/devis/', layout({ title: 'Ma demande de devis', description: 'Prép
       </form>
       <article class="quote-document" id="quote-document" aria-labelledby="quote-document-title" hidden>
         <img class="quote-logo" src="/img/novagift-logo.png" width="176" height="133" alt="Novagift">
-        <div class="quote-document-party"><strong>Novagift SARL</strong><span>${escape(quoteConfig.email)}</span></div>
+        <div class="quote-document-party"><strong>Novagift SARL</strong><span>${emailLabel}</span></div>
         <div class="quote-document-meta">
           <dl><div><dt>Date</dt><dd id="document-date"></dd></div><div><dt>N° de devis</dt><dd id="document-ref"></dd></div></dl>
           <div class="quote-document-party"><strong>Destinataire</strong><span id="document-recipient"></span></div>
@@ -340,28 +420,43 @@ await save('/devis/', layout({ title: 'Ma demande de devis', description: 'Prép
     <p id="quote-status" class="quote-status" role="status"></p>
   </div>` }), { indexable: false });
 
+await writeFile(new URL('404.html', output), layout({
+  title: 'Page introuvable', description: 'Retrouvez les objets publicitaires de Coffret & Cie dans le catalogue.',
+  indexable: false,
+  body: `<section class="wrap help-page"><h1>Page introuvable</h1>
+    <p>Cette adresse ne mène plus à une page du catalogue. Cherchez un produit ou reprenez votre navigation depuis le catalogue.</p>
+    <a class="button" href="/">Parcourir le catalogue</a>
+  </section>`,
+}));
+
+await writeFile(new URL('_headers', output), `/*
+  Strict-Transport-Security: max-age=31536000
+
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/img/*
+  Cache-Control: public, max-age=604800
+
+/favicon.*
+  Cache-Control: public, max-age=604800
+`);
+
 for (const sheet of ['catalogue-full-v3.css', 'catalogue-full-v2.css', 'catalogue-full.css']) {
   await copyFile(new URL('style.css', root), new URL(sheet, output));
 }
 await mkdir(new URL('img/', output), { recursive: true });
-for (const filename of ['novagift-logo.png', 'catalogue-novagift-2027-cover.jpg', 'whatsapp-official.svg']) {
+for (const filename of ['novagift-logo.png', 'catalogue-novagift-2027-cover.jpg', 'whatsapp-official.svg', 'catalogue-social.jpg']) {
   await copyFile(new URL('img/' + filename, root), new URL('img/' + filename, output));
 }
 await mkdir(new URL('catalogues/', output), { recursive: true });
 await copyFile(new URL('catalogues/' + pdfFileName, root), new URL(pdfHref.slice(1), output));
 await copyFile(new URL('devis.css', root), new URL('devis-v2.css', output));
 await copyFile(new URL('header-contact.css', root), new URL('header-contact-v2.css', output));
-const quoteScript = await readFile(new URL('devis.js', root), 'utf8');
-await writeFile(new URL('devis-prices.js', output), quoteScript
-  .replace('/* minimum */ 50', String(minimumQuantity))
-  .replace('/* maximum */ 1000000', String(maximumQuantity)));
+await writeFile(new URL('devis-prices.js', output), quoteScript);
 for (const file of ['cards-browse.js', 'cards-priced.js']) {
   await copyFile(new URL('cards.mjs', root), new URL(file, output));
 }
-const browserScript = await readFile(new URL('catalogue.js', root), 'utf8');
-const browsableProducts = products.map(({ sku, ...product }) => product);
-const browserCatalog = browserScript.replace('./cards.mjs', './cards-browse.js?v=product-names')
-  .replace('/* built catalog */ []', () => JSON.stringify(browsableProducts));
 for (const file of ['catalogue-browse.js', 'catalogue-priced.js']) {
   await writeFile(new URL(file, output), browserCatalog);
 }

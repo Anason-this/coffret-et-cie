@@ -45,7 +45,10 @@ const mad = new Intl.NumberFormat('fr-MA', { style: 'currency', currency: 'MAD',
 export const unitPriceLabel = unitMinor => unitMinor === null ? 'Prix sur devis' : mad.format(unitMinor / 100) + ' TTC / pièce';
 
 export function picture(p, lazy = true) {
-  return `<img class="product-photo" src="${escape(p.photo)}" width="400" height="400" alt="${escape(productLabel(p))}" referrerpolicy="no-referrer" decoding="async"${lazy ? ' loading="lazy"' : ''}>`;
+  const thumbs = lazy ? p.thumbnails : undefined;
+  const src = thumbs?.[0] ?? p.photo;
+  const responsive = thumbs ? ` srcset="${thumbs[0]} 256w, ${thumbs[1]} 512w" sizes="(max-width: 620px) calc((100vw - 41px) / 2), (max-width: 840px) calc((100vw - 261px) / 2), (max-width: 1050px) calc((100vw - 344px) / 3), (max-width: 1444px) calc((100vw - 354px) / 4), 272px"` : '';
+  return `<img class="product-photo" src="${escape(src)}"${responsive} width="400" height="400" alt="${escape(productLabel(p))}" referrerpolicy="no-referrer" decoding="async"${lazy ? ' loading="lazy"' : ''}>`;
 }
 
 export function swatches(p, detail = false) {
