@@ -141,7 +141,14 @@ const siteFooter = `<footer class="site-footer"><div class="wrap footer">
 
 function layout({ title, description, path, body, catalogScript = false, structuredData, socialPhoto, indexable = true }) {
   const canonical = path ? escape(new URL(path, origin).href) : '';
-  return `<!doctype html><html lang="fr-MA"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  return `<!doctype html><html lang="fr-MA"><head>
+  <script async src="https://www.googletagmanager.com/gtm.js?id=GTM-5NWMSX83"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+  </script>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>${escape(title)} | Coffret &amp; Cie</title><meta name="description" content="${escape(description)}">
   <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 96x96"><link rel="icon" href="/favicon.png" type="image/png" sizes="192x192">
   <meta name="robots" content="${indexable ? 'index, follow, max-image-preview:large' : 'noindex, follow'}">${canonical ? `<link rel="canonical" href="${canonical}">` : ''}${indexable ? `
